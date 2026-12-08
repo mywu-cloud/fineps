@@ -128,7 +128,13 @@ async function fetchBulkOne(url) {
 }
 
 function normBulk(x) {
-  const epsKey = Object.keys(x).find(function (k) { return k.indexOf('每股盈餘') >= 0; });
+  const keys = Object.keys(x);
+  const epsKey = keys.find(function (k) { return k.indexOf('每股盈餘') >= 0; });
+  // YTD net income attributable to owners of the parent (thousand NTD); used to
+  // detect retroactive share-count restatements (stock splits / stock dividends).
+  const niKey = keys.find(function (k) { return k.indexOf('歸屬於母公司業主') >= 0 && k.indexOf('淨利') >= 0 && k.indexOf('綜合') < 0; }) ||
+    keys.find(function (k) { return k === '稅後淨利'; }) ||
+    keys.find(function (k) { return k.indexOf('本期淨利') >= 0 && k.indexOf('繼續') < 0; });
   const roc = parseInt(x['年度'] || x.Year, 10);
   return {
     code: String(x['公司代號'] || x.SecuritiesCompanyCode || '').trim(),
@@ -136,7 +142,8 @@ function normBulk(x) {
     industry: String(x['產業別'] || '').trim(),
     y: roc ? roc + 1911 : null,
     q: parseInt(x['季別'] || x.Season, 10) || null,
-    ytd: epsKey ? num(x[epsKey]) : null
+    ytd: epsKey ? num(x[epsKey]) : null,
+    ni: niKey ? num(x[niKey]) : null
   };
 }
 
@@ -157,8 +164,76 @@ async function fetchBulk(market) {
   return out;
 }
 
+// ---------------------------------------------------------------- Share-base adjustments
+// After a stock split / stock dividend / par-value change, companies restate EPS
+// of earlier periods on the new share base (e.g. 緯穎 2026: 1→3, 寶雅 2026: 1→10).
+// The official YTD EPS is then on the new base, while cached quarters are on the
+// old one, so "YTD - previous quarters" becomes wildly wrong (緯穎 26Q3 -62.34).
+// Each stock may carry `splits: [{ before: 'YYYY_Q', f: factor }]`: every quarter
+// earlier than `before` is shown multiplied by `f` (old base -> latest base).
+// Cached values are always stored already adjusted; raw values coming from
+// FinMind are converted with adjFactor() before being written.
+function keyNum(k) { const p = parseKey(k); return p.y * 10 + p.q; }
+
+function adjFactor(s, key) {
+  let f = 1;
+  (s.splits || []).forEach(function (sp) { if (keyNum(key) < keyNum(sp.before)) f *= sp.f; });
+  return f;
+}
+
+// Register a split and rescale the already cached earlier quarters once.
+function addSplit(s, before, f, note) {
+  s.splits = s.splits || [];
+  if (s.splits.some(function (sp) { return sp.before === before; })) return false;
+  s.splits.push({ before: before, f: f });
+  Object.keys(s.quarters || {}).forEach(function (k) {
+    if (s.quarters[k] != null && keyNum(k) < keyNum(before)) s.quarters[k] = r2(s.quarters[k] * f);
+  });
+  console.log('  share-base adjustment ' + (note || '') + ' before ' + before + ' x' + f);
+  return true;
+}
+
+// FinMind returns values as originally reported. Convert to the latest share
+// base, unless FinMind already restated it (then the raw value is the one that
+// is closer to what we have cached).
+function normalizeRaw(s, key, raw) {
+  const f = adjFactor(s, key);
+  if (f === 1) return raw;
+  const adj = r2(raw * f);
+  const cur = s.quarters ? s.quarters[key] : null;
+  if (cur != null && Math.abs(raw - cur) < Math.abs(adj - cur)) return raw;
+  return adj;
+}
+
+// Manual corrections for corporate actions: data/eps-adjust.json
+//   { "6669": { "splits": [{ "before": "2026_3", "f": 0.33623 }], "quarters": { "2026_3": 41.46 } } }
+function loadAdjust() {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'eps-adjust.json'), 'utf8'));
+    delete j._comment;
+    return j;
+  } catch (e) {
+    return {};
+  }
+}
+
+function applyAdjust(market, stocks, adjust) {
+  Object.keys(adjust).forEach(function (code) {
+    const s = stocks[code];
+    const a = adjust[code];
+    if (!s || !a) return;
+    if (!s.quarters) s.quarters = {};
+    (a.splits || []).forEach(function (sp) { addSplit(s, sp.before, sp.f, '[' + market + '] ' + code + ' (manual)'); });
+    Object.keys(a.quarters || {}).forEach(function (k) {
+      s.quarters[k] = a.quarters[k];
+      if (s.est) delete s.est[k];
+    });
+    if (s.est && !Object.keys(s.est).length) delete s.est;
+  });
+}
+
 // Merge bulk YTD figures into the cache as provisional single-quarter values.
-function mergeBulk(market, stocks, bulk) {
+function mergeBulk(market, stocks, bulk, adjust) {
   let filled = 0, skipped = 0;
   Object.keys(bulk).forEach(function (code) {
     const b = bulk[code];
@@ -168,6 +243,18 @@ function mergeBulk(market, stocks, bulk) {
     }
     if (!s.quarters) s.quarters = {};
     const key = qKey(b.y, b.q);
+    const last = s.ytd; // previous bulk snapshot { k, e, n }
+    if (b.ni != null) s.ytd = { k: key, e: b.ytd, n: b.ni };
+    const man = (adjust && adjust[code]) || {};
+    // Auto-detect a retroactive share-base change: implied share count
+    // (YTD net income / YTD EPS) jumped versus the previous quarter's snapshot.
+    if (b.q > 1 && last && last.k === qKey(b.y, b.q - 1) && b.ni != null &&
+        Math.abs(b.ytd) >= 0.5 && Math.abs(last.e) >= 0.5 && b.ni * b.ytd > 0 && last.n * last.e > 0 &&
+        !(man.splits || []).some(function (sp) { return sp.before === key; })) {
+      const r = (last.n / last.e) / (b.ni / b.ytd); // old shares / new shares
+      if (r < 0.7 || r > 1.43) addSplit(s, key, Math.round(r * 100000) / 100000, '[' + market + '] ' + code + ' (auto)');
+    }
+    if (man.quarters && man.quarters[key] != null) return; // manual value wins
     const isEst = s.est && s.est[key];
     if (s.quarters[key] != null && !isEst) return; // exact (FinMind) value already there
     let prev = 0;
@@ -269,7 +356,7 @@ async function runFinMind(market, stocks, list, mq, eq, startDate, budget) {
       if (r.qMap) {
         Object.keys(r.qMap).forEach(function (k) {
           if (r.qMap[k] == null) return;
-          s.quarters[k] = r.qMap[k];
+          s.quarters[k] = normalizeRaw(s, k, r.qMap[k]);
           if (s.est) delete s.est[k];
         });
       }
@@ -287,6 +374,7 @@ async function main() {
   const list = await fetchStockList();
   const startDate = (new Date().getFullYear() - 4) + '-01-01';
   const budget = { left: MAX_FINMIND, quota: false };
+  const adjust = loadAdjust();
   const result = {};
 
   for (const market of ['twse', 'tpex']) {
@@ -316,7 +404,8 @@ async function main() {
     Object.keys(bulk).forEach(function (code) {
       if (!stocks[code] && cache[code]) stocks[code] = cache[code];
     });
-    mergeBulk(market, stocks, bulk);
+    applyAdjust(market, stocks, adjust);
+    mergeBulk(market, stocks, bulk, adjust);
     Object.keys(bulk).forEach(function (code) {
       if (!mList.some(function (s) { return s.stock_id === code; })) {
         mList.push({ stock_id: code, stock_name: stocks[code].name, industry_category: stocks[code].industry });
@@ -330,6 +419,7 @@ async function main() {
     } else {
       console.log('[' + market + '] no FINMIND_TOKEN, skipping FinMind stage');
     }
+    applyAdjust(market, stocks, adjust); // manual values always win over FinMind / bulk
     const n = nextQ(mq.year, mq.q);
     const eq = qInfo(n.y, n.q);
     const cov = coverage(stocks);
@@ -368,4 +458,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main, normBulk, mergeBulk, coverage, mainQuarter, parseEpsData };
+module.exports = { main, normBulk, mergeBulk, coverage, mainQuarter, parseEpsData, addSplit, adjFactor, normalizeRaw, applyAdjust };
