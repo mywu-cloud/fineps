@@ -189,6 +189,9 @@ function addSplit(s, before, f, note) {
   Object.keys(s.quarters || {}).forEach(function (k) {
     if (s.quarters[k] != null && keyNum(k) < keyNum(before)) s.quarters[k] = r2(s.quarters[k] * f);
   });
+  Object.keys(s.ytdEps || {}).forEach(function (k) {
+    if (keyNum(k) < keyNum(before)) s.ytdEps[k] = r2(s.ytdEps[k] * f);
+  });
   console.log('  share-base adjustment ' + (note || '') + ' before ' + before + ' x' + f);
   return true;
 }
@@ -245,6 +248,10 @@ function mergeBulk(market, stocks, bulk, adjust) {
     const key = qKey(b.y, b.q);
     const last = s.ytd; // previous bulk snapshot { k, e, n }
     if (b.ni != null) s.ytd = { k: key, e: b.ytd, n: b.ni };
+    // Official year-to-date EPS (cumulative NI / weighted shares). The front-end
+    // uses it for 累季EPS instead of summing single quarters.
+    s.ytdEps = s.ytdEps || {};
+    s.ytdEps[key] = b.ytd;
     const man = (adjust && adjust[code]) || {};
     // Auto-detect a retroactive share-base change: implied share count
     // (YTD net income / YTD EPS) jumped versus the previous quarter's snapshot.
@@ -336,7 +343,23 @@ async function runFinMind(market, stocks, list, mq, eq, startDate, budget) {
       rest.push({ info: info, key: mq.key });
     }
   });
+  // Provisional values that look inconsistent go first: a loss for the quarter
+  // while the official YTD EPS is positive, or a single quarter larger than YTD
+  // although all earlier quarters were profitable (typical of share-base changes).
+  function suspicious(t) {
+    const s = stocks[t.info.stock_id];
+    const p = parseKey(t.key);
+    const v = s.quarters[t.key];
+    const ytd = s.ytdEps && s.ytdEps[t.key];
+    if (v == null || ytd == null || p.q === 1) return 0;
+    if (ytd > 0 && v < 0) return 1;
+    let prevPos = true;
+    for (let i = 1; i < p.q; i++) { const pv = s.quarters[qKey(p.y, i)]; if (pv == null || pv <= 0) prevPos = false; }
+    return (prevPos && ytd > 0 && v > ytd) ? 1 : 0;
+  }
+  prio.sort(function (a, b) { return suspicious(b) - suspicious(a); });
   const todo = prio.concat(rest).slice(0, budget.left);
+  console.log('[' + market + '] suspicious provisional values: ' + prio.filter(suspicious).length);
   console.log('[' + market + '] FinMind todo: ' + todo.length + ' (provisional ' + prio.length + ', missing ' + mq.label + ' ' + rest.length + ', budget ' + budget.left + ')');
 
   for (let i = 0; i < todo.length && !budget.quota; i += BATCH) {

@@ -202,6 +202,7 @@ var v=c.quarters[k];
 if(v==null)continue;
 var parts=k.split("_");
 qMap[k]={yr:parseInt(parts[0]),qn:parseInt(parts[1]),eps:v};
+if(c.ytdEps&&c.ytdEps[k]!=null)qMap[k].ytd=c.ytdEps[k];
 }
 return qMap;
 }
@@ -275,6 +276,10 @@ if(cq&&cq.eps!=null)cumEps+=cq.eps; else cumOk=false;
 var pq=qMap[(yr-1)+"_"+q];
 if(pq&&pq.eps!=null)cumEpsPY+=pq.eps; else cumPYOk=false;
 }
+// Official year-to-date EPS (cumulative NI / weighted shares) wins over the sum of quarters
+if(cur.ytd!=null){cumEps=cur.ytd;cumOk=true;}
+var pyc=qMap[(yr-1)+"_"+qn];
+if(pyc&&pyc.ytd!=null){cumEpsPY=pyc.ytd;cumPYOk=true;}
 var cumy=(cumOk&&cumPYOk&&cumEpsPY!==0)?parseFloat(((cumEps-cumEpsPY)/Math.abs(cumEpsPY)*100).toFixed(2)):null;
 return{eps:eps,qoq:qoq,yoy:yoy,cumEps:cumOk?parseFloat(cumEps.toFixed(2)):null,cumy:cumy};
 }
