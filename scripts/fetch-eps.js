@@ -221,6 +221,10 @@ function detectSplitFromExact(market, code, s, key) {
   const ytd = s.ytdEps && s.ytdEps[key];
   if (p.q === 1 || q == null || ytd == null || (s.est && s.est[key])) return;
   if ((s.splits || []).some(function (sp) { return sp.before === key; })) return;
+  // Former emerging-board (興櫃) companies only have half-year reports: their
+  // "Q2" is often H1 YTD, which looks like a share change. Require a complete
+  // previous year of quarterly data before trusting the comparison.
+  for (let i = 1; i <= 4; i++) if (s.quarters[qKey(p.y - 1, i)] == null) return;
   let prev = 0;
   for (let i = 1; i < p.q; i++) {
     const v = s.quarters[qKey(p.y, i)];
