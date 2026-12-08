@@ -350,7 +350,7 @@ function needsCheck(s, key, nowMs, hours) {
   return !(s && s.chk && s.chk.key === key && nowMs - s.chk.at < (hours || RECHECK_HOURS) * 3600000);
 }
 
-async function runFinMind(market, stocks, list, mq, eq, startDate, budget) {
+async function runFinMind(market, stocks, list, mq, eq, startDate, budget, limit) {
   const nowMs = Date.now();
   const prio = [], rest = [];
   list.forEach(function (info) {
@@ -386,7 +386,7 @@ async function runFinMind(market, stocks, list, mq, eq, startDate, budget) {
     return (prevPos && ytd > 0 && v > ytd) ? 1 : 0;
   }
   prio.sort(function (a, b) { return suspicious(b) - suspicious(a); });
-  const todo = prio.concat(rest).slice(0, budget.left);
+  const todo = prio.concat(rest).slice(0, Math.min(budget.left, limit == null ? Infinity : limit));
   console.log('[' + market + '] suspicious provisional values: ' + prio.filter(suspicious).length);
   console.log('[' + market + '] FinMind todo: ' + todo.length + ' (provisional ' + prio.length + ', missing ' + mq.label + ' ' + rest.length + ', budget ' + budget.left + ')');
 
@@ -466,7 +466,10 @@ async function main() {
 
     let mq = mainQuarter(coverage(stocks), Object.keys(stocks).length) || calendarQuarter();
     if (TOKEN || process.env.FINMIND_ANON === '1') {
-      await runFinMind(market, stocks, mList, mq, null, startDate, budget);
+      // TWSE may use at most half of the run's budget so TPEx is never starved;
+      // TPEx then gets everything that is left.
+      const limit = market === 'twse' ? Math.ceil(MAX_FINMIND / 2) : budget.left;
+      await runFinMind(market, stocks, mList, mq, null, startDate, budget, limit);
       mq = mainQuarter(coverage(stocks), Object.keys(stocks).length) || mq;
     } else {
       console.log('[' + market + '] no FINMIND_TOKEN, skipping FinMind stage');
