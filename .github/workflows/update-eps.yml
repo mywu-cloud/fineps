@@ -6,11 +6,15 @@ on:
       max_finmind:
         description: 'FinMind 查詢上限（本次執行）'
         required: false
-        default: '400'
+        default: '60'
+      finmind_all:
+        description: '1 = 所有暫估值都向 FinMind 確認（耗額度）；預設只查異常與股本變動股'
+        required: false
+        default: '0'
   schedule:
     # 平日台灣時間 08:17、15:17–22:17 每小時。
     # 官方批次端點（TWSE/TPEx OpenAPI）每次只需數個請求，可以高頻執行；
-    # FinMind 只補「暫估值」與缺漏股票，且每檔 20 小時內不重複查詢。
+    # FinMind 只查「推算異常／股本變動／缺最新季」的股票（每次上限 60），每檔 20 小時內不重複查詢。
     - cron: '17 0,7-14 * * 1-5'
 
 concurrency:
@@ -35,7 +39,8 @@ jobs:
       - name: Fetch EPS (TWSE/TPEx bulk + FinMind top-up)
         env:
           FINMIND_TOKEN: ${{ secrets.FINMIND_TOKEN }}
-          MAX_FINMIND: ${{ github.event.inputs.max_finmind || '400' }}
+          MAX_FINMIND: ${{ github.event.inputs.max_finmind || '60' }}
+          FINMIND_ALL: ${{ github.event.inputs.finmind_all || '0' }}
         run: node scripts/fetch-eps.js
 
       - name: Commit updated data

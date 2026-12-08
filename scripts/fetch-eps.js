@@ -27,8 +27,11 @@ const path = require('path');
 const FINFO = 'https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockInfo';
 const FEPS = 'https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockFinancialStatements&data_id=';
 const TOKEN = process.env.FINMIND_TOKEN || '';
-const MAX_FINMIND = parseInt(process.env.MAX_FINMIND || '400', 10); // FinMind calls per run
+const MAX_FINMIND = parseInt(process.env.MAX_FINMIND || '60', 10); // FinMind calls per run (quota is shared with other projects)
+// FINMIND_ALL=1 also confirms every ordinary provisional value (old behaviour, heavy on quota).
+const FINMIND_ALL = process.env.FINMIND_ALL === '1';
 const RECHECK_HOURS = parseFloat(process.env.RECHECK_HOURS || '20'); // per-stock throttle
+const RECHECK_MISSING_HOURS = parseFloat(process.env.RECHECK_MISSING_HOURS || '72'); // not reported yet
 const BAD = ['ETF', '存託憑證', '特別股', '受益憑證', '指數股票型', '債券', '基金', '創新板'];
 const BATCH = 10;
 const DELAY_MS = 350;
@@ -62,6 +65,7 @@ function label(y, q) { return (y % 100) + 'Q' + q; }
 // ---------------------------------------------------------------- FinMind
 async function fetchJson(url) {
   const res = await fetch(url, { headers: { Accept: 'application/json' } });
+  if (res.status === 403) return { status: 403, msg: 'ip banned' }; // stop immediately, retries extend the ban
   if (!res.ok && res.status !== 402) throw new Error('HTTP ' + res.status + ' for ' + url.replace(/token=[^&]+/, 'token=***'));
   return res.json();
 }
@@ -101,7 +105,7 @@ function parseEpsData(data) {
 
 async function fetchStockEps(stockId, startDate) {
   const d = await fetchJson(withToken(FEPS + stockId + '&start_date=' + startDate));
-  if (d.status === 402) return { quota: true, qMap: {} };
+  if (d.status === 402 || d.status === 403) return { quota: true, qMap: {} };
   return { quota: false, qMap: parseEpsData(d.data || []) };
 }
 
@@ -322,8 +326,8 @@ function loadExisting(file) {
   }
 }
 
-function needsCheck(s, key, nowMs) {
-  return !(s && s.chk && s.chk.key === key && nowMs - s.chk.at < RECHECK_HOURS * 3600000);
+function needsCheck(s, key, nowMs, hours) {
+  return !(s && s.chk && s.chk.key === key && nowMs - s.chk.at < (hours || RECHECK_HOURS) * 3600000);
 }
 
 async function runFinMind(market, stocks, list, mq, eq, startDate, budget) {
@@ -332,14 +336,18 @@ async function runFinMind(market, stocks, list, mq, eq, startDate, budget) {
   list.forEach(function (info) {
     const s = stocks[info.stock_id];
     // a) provisional (bulk-derived) values -> confirm with FinMind
+    // Ordinary provisional values (YTD - earlier quarters, same share base) are
+    // accurate to rounding and are NOT sent to FinMind unless FINMIND_ALL=1.
     const estKeys = s && s.est ? Object.keys(s.est) : [];
     if (estKeys.length) {
       const k = estKeys.sort().pop();
-      if (needsCheck(s, k, nowMs)) prio.push({ info: info, key: k });
+      const t = { info: info, key: k };
+      const shareChange = (s.splits || []).some(function (sp) { return sp.before === k; });
+      if ((FINMIND_ALL || shareChange || suspicious(t)) && needsCheck(s, k, nowMs)) prio.push(t);
       return;
     }
     // b) missing the main quarter (new listing, or not fetched yet)
-    if (mq && !(s && s.quarters && s.quarters[mq.key] != null) && needsCheck(s, mq.key, nowMs)) {
+    if (mq && !(s && s.quarters && s.quarters[mq.key] != null) && needsCheck(s, mq.key, nowMs, RECHECK_MISSING_HOURS)) {
       rest.push({ info: info, key: mq.key });
     }
   });
@@ -481,4 +489,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main, normBulk, mergeBulk, coverage, mainQuarter, parseEpsData, addSplit, adjFactor, normalizeRaw, applyAdjust };
+module.exports = { main, normBulk, mergeBulk, coverage, mainQuarter, parseEpsData, addSplit, adjFactor, normalizeRaw, applyAdjust, runFinMind };

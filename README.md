@@ -10,7 +10,8 @@ Taiwan Stock Quarterly EPS Ranking System
 
 **EPS 快取**：`scripts/fetch-eps.js` 由 GitHub Actions（update-eps.yml）平日 08:17、15:17–22:17 每小時執行：
 1. **官方批次端點**（每次數個請求）：TWSE `t187ap06_L_*`、`t187ap14_L`，TPEx `mopsfin_t187ap06_O_*`。端點提供的是年初至今累計 EPS，單季值以「本季累計 − 前幾季單季合計」推算，標記為暫估（表格 EPS 旁的橘色 `*`）。
-2. **FinMind 補正**（每次上限 400 檔）：只查詢「暫估值」與「缺最新季」的股票取得正式單季 EPS，每檔 20 小時內不重複查詢。
+2. **FinMind 補正**（每次上限 60 次，與其他專案共用額度）：只查「推算異常」（單季虧損但累計為正等）、「股本變動」與「缺最新季」的股票；一般暫估值與正式值僅有四捨五入等級的差異，不再逐檔查詢（`FINMIND_ALL=1` 可恢復全部確認）。異常值每檔 20 小時、缺季每檔 72 小時內不重複查詢；遇到額度上限（402）或 IP 封鎖（403）立即停止。
+3. **股本變動**：分割／股票股利／面額變更時，官方累計 EPS 已追溯調整，程式以「累計淨利 ÷ 累計 EPS」偵測股數跳動並換算歷史各季；也可在 `data/eps-adjust.json` 手動指定。累季 EPS 直接採用官方累計值。
 
 **股價快取**：`scripts/fetch-prices.js`（update-prices.yml，平日 19:00、20:00）以 TWSE `STOCK_DAY_ALL` 與 TPEx `tpex_mainboard_quotes` 兩個批次請求寫入 `data/prices.json`；前端開啟後另以同樣的兩個端點各補抓一次較新的股價。
 
