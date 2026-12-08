@@ -212,6 +212,26 @@ function normalizeRaw(s, key, raw) {
   return adj;
 }
 
+// With an exact single-quarter EPS (FinMind) and the official YTD EPS, the
+// earlier quarters of the same year must add up to YTD - Q. If they are far
+// off, the YTD figure was restated on a new share base: rescale history.
+function detectSplitFromExact(market, code, s, key) {
+  const p = parseKey(key);
+  const q = s.quarters[key];
+  const ytd = s.ytdEps && s.ytdEps[key];
+  if (p.q === 1 || q == null || ytd == null || (s.est && s.est[key])) return;
+  if ((s.splits || []).some(function (sp) { return sp.before === key; })) return;
+  let prev = 0;
+  for (let i = 1; i < p.q; i++) {
+    const v = s.quarters[qKey(p.y, i)];
+    if (v == null) return;
+    prev += v;
+  }
+  if (Math.abs(prev) < 1 || Math.abs(ytd - q) < 0.5) return;
+  const f = (ytd - q) / prev;
+  if (f > 0 && (f < 0.8 || f > 1.25)) addSplit(s, key, Math.round(f * 100000) / 100000, '[' + market + '] ' + code + ' (from exact quarter)');
+}
+
 // Manual corrections for corporate actions: data/eps-adjust.json
 //   { "6669": { "splits": [{ "before": "2026_3", "f": 0.33623 }], "quarters": { "2026_3": 41.46 } } }
 function loadAdjust() {
@@ -392,6 +412,7 @@ async function runFinMind(market, stocks, list, mq, eq, startDate, budget) {
         });
       }
       if (s.est && !Object.keys(s.est).length) delete s.est;
+      detectSplitFromExact(market, id, s, t.key);
       if (s.quarters[t.key] != null && !(s.est && s.est[t.key])) delete s.chk;
       else s.chk = { key: t.key, at: Date.now() };
     });
@@ -489,4 +510,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main, normBulk, mergeBulk, coverage, mainQuarter, parseEpsData, addSplit, adjFactor, normalizeRaw, applyAdjust, runFinMind };
+module.exports = { main, normBulk, mergeBulk, coverage, mainQuarter, parseEpsData, addSplit, adjFactor, normalizeRaw, applyAdjust, runFinMind, detectSplitFromExact };
