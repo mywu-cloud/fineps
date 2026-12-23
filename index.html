@@ -70,6 +70,8 @@ tr:hover td{background:var(--row-hover)}
 .sid:hover{text-decoration:underline}
 .sn{font-weight:500;cursor:pointer}
 .sn:hover{color:var(--primary)}
+.kl{display:inline-block;padding:5px 12px;border:1px solid var(--primary);border-radius:6px;font-size:13px;font-weight:600;color:var(--primary);text-decoration:none;white-space:nowrap}
+.kl:hover{background:var(--primary);color:#fff}
 .up{color:var(--up)}.dn{color:var(--dn)}.nu{color:var(--muted)}
 .rn{color:var(--muted-2);font-size:13px}
 tfoot td{background:var(--thead);font-weight:600;border-top:2px solid var(--border);font-size:13px}
@@ -171,6 +173,7 @@ th{padding:7px 8px}td{padding:6px 8px}
 }
 @media (max-width:380px){.hdr h1{font-size:15px}.tab{padding:9px 10px}}
 </style>
+<script src="https://majorsh.pages.dev/quote-viewer.js" defer></script>
 </head>
 <body>
 <div class="hdr"><h1>&#128200; 台股每股盈餘 EPS 排行</h1><div class="hdr-r" id="hdrR">--</div><button class="thm" id="thmBtn" type="button" onclick="toggleTheme()" aria-label="切換深色模式" title="切換深色模式">&#127769;</button><div class="toast" id="toast"></div></div>
@@ -181,7 +184,7 @@ th{padding:7px 8px}td{padding:6px 8px}
 <div class="pg" id="pg"><div class="pgb" id="pgb"></div></div>
 <div class="st" id="st">初始化中...</div>
 <div class="tw"><table><thead id="th"></thead><tbody id="tb"></tbody><tfoot id="tf"></tfoot></table></div>
-<div class="mo" id="mo" style="display:none" onclick="if(event.target===this)closeMo()"><div class="mo-box"><div class="mo-hdr"><div class="mo-title" id="mo-title"></div><button class="mo-close" onclick="closeMo()">&#10005;</button></div><div class="mo-ytabs" id="mo-ytabs"></div><div class="mo-body" id="mo-body"></div></div></div>
+<div class="mo" id="mo" style="display:none" onclick="if(event.target===this)closeMo()"><div class="mo-box"><div class="mo-hdr"><div class="mo-title" id="mo-title"></div><span id="mo-quote"></span><button class="mo-close" onclick="closeMo()">&#10005;</button></div><div class="mo-ytabs" id="mo-ytabs"></div><div class="mo-body" id="mo-body"></div></div></div>
 <script>
 var USE_LOCAL_PROXY=location.hostname.indexOf("pages.dev")>=0;var PROXY_LOCAL="/api/proxy?url=";var PROXY_EXT="https://corsproxy.io/?url=";
 var TPRC="https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL";
@@ -527,6 +530,8 @@ document.getElementById("th").innerHTML="";
 document.getElementById("th").appendChild(tr);
 }
 
+/* 個股頁（K 線、KD、MACD、大股東籌碼）連結；由 quote-viewer.js 在頁內開啟，載入失敗時開新分頁 */
+function quoteLink(row,text){var n=String(row.name||"").replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;");return'<a class="kl" data-quote="'+row.sid+'" data-name="'+n+'" href="https://majorsh.pages.dev/quote/?code='+row.sid+'" target="_blank" rel="noopener" title="股價走勢、KD、MACD 與大股東籌碼">'+text+'</a>';}
 function renderBody(rows){
 var cols=getCols();
 var tbody=document.getElementById("tb");
@@ -712,6 +717,7 @@ return svg;
 }
 
 async function openDetail(row){
+document.getElementById("mo-quote").innerHTML=quoteLink(row,"K線與大股東籌碼");
 MO.row=row;MO.yr=4;MO.hist=[];
 document.getElementById("mo").style.display="flex";document.body.style.overflow="hidden";
 document.getElementById("mo-title").innerHTML=row.sid+' <span style="color:var(--text-2);font-weight:500">'+row.name+'</span>'+(row.ind?'<span style="font-size:13px;color:var(--muted);margin-left:8px">'+row.ind+'</span>':'');
