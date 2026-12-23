@@ -70,10 +70,8 @@ tr:hover td{background:var(--row-hover)}
 .sid:hover{text-decoration:underline}
 .sn{font-weight:500;cursor:pointer}
 .sn:hover{color:var(--primary)}
-.sn{display:inline}
-.kl{display:inline-block;margin-left:6px;padding:0 6px;border:1px solid var(--border);border-radius:4px;font-size:12px;line-height:1.6;color:var(--primary);text-decoration:none;white-space:nowrap}
-.kl:hover{border-color:var(--primary)}
-.mo-hdr .kl{padding:4px 10px;font-size:13px;margin-left:0}
+.kl{display:inline-block;padding:5px 12px;border:1px solid var(--primary);border-radius:6px;font-size:13px;font-weight:600;color:var(--primary);text-decoration:none;white-space:nowrap}
+.kl:hover{background:var(--primary);color:#fff}
 .up{color:var(--up)}.dn{color:var(--dn)}.nu{color:var(--muted)}
 .rn{color:var(--muted-2);font-size:13px}
 tfoot td{background:var(--thead);font-weight:600;border-top:2px solid var(--border);font-size:13px}
@@ -533,7 +531,7 @@ document.getElementById("th").appendChild(tr);
 }
 
 /* 個股頁（K 線、KD、MACD、大股東籌碼）連結；由 quote-viewer.js 在頁內開啟，載入失敗時開新分頁 */
-function quoteLink(row,text){var n=String(row.name||"").replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;");return'<a class="kl" data-quote="'+row.sid+'" data-name="'+n+'" href="https://majorsh.pages.dev/quote/?code='+row.sid+'" target="_blank" rel="noopener" title="股價走勢與大股東籌碼">'+text+'</a>';}
+function quoteLink(row,text){var n=String(row.name||"").replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;");return'<a class="kl" data-quote="'+row.sid+'" data-name="'+n+'" href="https://majorsh.pages.dev/quote/?code='+row.sid+'" target="_blank" rel="noopener" title="股價走勢、KD、MACD 與大股東籌碼">'+text+'</a>';}
 function renderBody(rows){
 var cols=getCols();
 var tbody=document.getElementById("tb");
@@ -547,7 +545,7 @@ td.className=col.al==="l"?"l":"";
 var k=col.k;
 if(k==="rank"){td.innerHTML='<span class="rn">'+(i+1)+'</span>';}
 else if(k==="sid"){td.innerHTML='<span class="sid">'+row.sid+'</span>';(function(r){td.querySelector(".sid").onclick=function(){openDetail(r);};})(row);}
-else if(k==="name"){td.className="l";td.innerHTML='<div class="sn">'+(row.name||"--")+'</div>'+quoteLink(row,"K線");(function(r){td.querySelector(".sn").onclick=function(){openDetail(r);};})(row);}
+else if(k==="name"){td.className="l";td.innerHTML='<div class="sn">'+(row.name||"--")+'</div>';(function(r){td.querySelector(".sn").onclick=function(){openDetail(r);};})(row);}
 else if(k==="ind"){td.className="l";td.textContent=row.ind||"";}
 else if(k==="close"){td.textContent=f2(row.close);}
 else if(k==="chg"){td.className=cc(row.chg);td.textContent=row.chg!=null?(row.chg>0?"+":"")+f2(row.chg):"--";}
@@ -719,7 +717,7 @@ return svg;
 }
 
 async function openDetail(row){
-document.getElementById("mo-quote").innerHTML=quoteLink(row,"股價與大股東籌碼");
+document.getElementById("mo-quote").innerHTML=quoteLink(row,"K線與大股東籌碼");
 MO.row=row;MO.yr=4;MO.hist=[];
 document.getElementById("mo").style.display="flex";document.body.style.overflow="hidden";
 document.getElementById("mo-title").innerHTML=row.sid+' <span style="color:var(--text-2);font-weight:500">'+row.name+'</span>'+(row.ind?'<span style="font-size:13px;color:var(--muted);margin-left:8px">'+row.ind+'</span>':'');
